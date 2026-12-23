@@ -1,13 +1,20 @@
-import express, {type Request, type Response} from 'express';
+import express from 'express';
+import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
+import { authRouter } from './routers/auth/auth.router.js';
 import { orderRouter } from './routers/orders/orders.router.js';
 import { riderRouter } from './routers/riders/riders.routers.js';
 
 export const app = express();
 
+app.use(express.json());
+
 // health
-app.get('/api/health',(_req: Request,res: Response)=>{
-    res.send("Server is running");
+app.get('/api/health', (_req, res) => {
+  res.json({ success: true, message: 'Server is running' });
 });
+
+// auth endpoint
+app.use('/api/auth', authRouter);
 
 // orders endpoint
 app.use('/api/orders', orderRouter);
@@ -15,5 +22,5 @@ app.use('/api/orders', orderRouter);
 // riders endpoint
 app.use('/api/riders', riderRouter);
 
-// eval endpoint
-app.use('/api/eval')
+app.use(notFoundHandler);
+app.use(errorHandler);
