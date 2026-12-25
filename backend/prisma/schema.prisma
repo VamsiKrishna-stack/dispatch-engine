@@ -19,23 +19,57 @@ enum OfferStatus {
   REJECTED
 }
 
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+}
+
 model Offer {
-  id        String      @id @default(uuid()) @db.Uuid @map("offer_id")
-  orderId   String      @db.Uuid @map("order_id")
-  riderId   String      @db.Uuid @map("rider_id")
+  id        String      @id @default(uuid()) @map("offer_id") @db.Uuid
+  orderId   String      @map("order_id") @db.Uuid
+  riderId   String      @map("rider_id") @db.Uuid
   status    OfferStatus @default(PENDING)
-  expiresAt DateTime    @default(dbgenerated("(CURRENT_TIMESTAMP + interval '30 seconds')")) @db.Timestamptz(6) @map("expires_at")
-  createdAt DateTime    @default(now()) @db.Timestamptz(6) @map("created_at")
+  expiresAt DateTime    @default(dbgenerated("(CURRENT_TIMESTAMP + interval '30 seconds')")) @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([riderId, status, expiresAt])
   @@map("offers")
 }
 
-model Order {
-  id             String   @id @default(uuid()) @db.Uuid @map("order_id")
-  idempotencyKey String   @unique @map("idempotency_key")
-  payload        Json
-  createdAt      DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+model Rider {
+  id        String   @id @map("rider_id") @db.Uuid
+  capacity  Int      @default(2)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  orders    Order[]
 
+  @@map("riders")
+}
+
+model Order {
+  id             String                @id @default(uuid()) @map("order_id") @db.Uuid
+  idempotencyKey String                @unique @map("idempotency_key")
+  payload        Json
+  paid           Boolean               @default(false)
+  status         OrderStatus           @default(PLACED)
+  riderId        String?               @map("rider_id") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  paymentEvents  PaymentWebhookEvent[]
+  rider          Rider?                @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, status])
   @@map("orders")
+}
+
+model PaymentWebhookEvent {
+  id        String   @id @map("event_id")
+  orderId   String   @map("order_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("payment_webhook_events")
 }

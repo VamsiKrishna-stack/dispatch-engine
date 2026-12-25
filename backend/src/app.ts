@@ -2,9 +2,16 @@ import express from 'express';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { authRouter } from './routers/auth/auth.router.js';
 import { orderRouter } from './routers/orders/orders.router.js';
+import { paymentWebhook } from './controllers/payments/payment-webhook.controller.js';
 import { riderRouter } from './routers/riders/riders.routers.js';
 
 export const app = express();
+
+app.post(
+  '/api/payments/webhook',
+  express.raw({ type: 'application/json' }),
+  paymentWebhook,
+);
 
 app.use(express.json());
 

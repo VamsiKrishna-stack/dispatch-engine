@@ -6,8 +6,11 @@ export type ErrorCode =
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
   | 'CONFLICT'
+  | 'GONE'
   | 'NOT_FOUND'
   | 'AUTH_CONFIG_ERROR'
+  | 'PAYMENT_CONFIG_ERROR'
+  | 'REDIS_CONFIG_ERROR'
   | 'INTERNAL_ERROR';
 
 export interface FieldError {
