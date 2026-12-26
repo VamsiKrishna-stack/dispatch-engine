@@ -78,7 +78,7 @@ sequenceDiagram
     Client->>Mock: POST /api/payments/mock/:orderId
     Mock->>Mock: Check feature flag, JWT, ownership, order amount
     Mock->>API: POST raw event + timestamped HMAC signature
-    API->>API: Verify HMAC and timestamp; validate event
+    API->>API: Verify HMAC and timestamp, then validate event
     API->>DB: Check order state and amount
     API->>DB: Mark paid + insert unique webhook event in transaction
     API-->>Mock: Success / duplicate result
