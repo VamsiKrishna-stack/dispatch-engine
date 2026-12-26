@@ -268,10 +268,16 @@ export async function acceptOffer(req: Request, res: Response): Promise<void> {
 
     const order = await transaction.order.findUnique({
       where: { id: offer.orderId },
-      select: { id: true, riderId: true },
+      select: { id: true, riderId: true, paid: true, status: true },
     });
     if (!order) {
       throw new AppError(404, 'Order not found', 'NOT_FOUND');
+    }
+    if (!order.paid) {
+      throw new AppError(409, 'Order must be paid before it can be accepted', 'CONFLICT');
+    }
+    if (order.status !== 'PLACED' && order.status !== 'READY') {
+      throw new AppError(409, 'Order is not available for assignment', 'CONFLICT');
     }
     if (order.riderId !== null) {
       await transaction.offer.updateMany({
@@ -283,7 +289,9 @@ export async function acceptOffer(req: Request, res: Response): Promise<void> {
 
     const assignment = await transaction.order.updateMany({
       where: { id: offer.orderId, riderId: null },
-      data: { riderId },
+      data: order.status === 'PLACED'
+        ? { riderId, status: 'ACCEPTED' }
+        : { riderId },
     });
     if (assignment.count !== 1) {
       await transaction.offer.updateMany({

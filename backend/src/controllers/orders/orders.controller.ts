@@ -3,6 +3,12 @@ import { type Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { getRedisClient } from "../../lib/redis.js";
 import { AppError } from "../../middleware/error.middleware.js";
+import type { OrderStatusInput } from "../../schemas/order.schemas.js";
+import {
+  canRoleTransition,
+  isLegalStatusTransition,
+  type OrderStatus,
+} from "../../services/order-status.service.js";
 
 export async function createOrder(req: Request<unknown, unknown, Prisma.InputJsonValue>, res: Response){
   const idempotencyKey = req.get("Idempotency-Key")?.trim();
@@ -160,31 +166,67 @@ export async function getOrderStatus(req: Request, res: Response): Promise<void>
     throw new AppError(400, "Order id is required", "VALIDATION_ERROR");
   }
 
-  if (
-    typeof req.body !== "object" ||
-    req.body === null ||
-    Array.isArray(req.body) ||
-    req.body.status !== "ACCEPTED"
-  ) {
+  const { status: targetStatus } = req.body as OrderStatusInput;
+  const { order } = await getAuthorizedOrder(req);
+  const currentStatus = order.status as OrderStatus;
+  const user = req.user;
+
+  if (!user) {
+    throw new AppError(401, "Authentication required", "UNAUTHORIZED");
+  }
+
+  if (currentStatus === targetStatus) {
+    res.status(200).json({
+      success: true,
+      data: { order },
+    });
+    return;
+  }
+
+  if (!isLegalStatusTransition(currentStatus, targetStatus)) {
     throw new AppError(
       400,
-      "Only the ACCEPTED status transition is supported",
+      `Invalid status transition: ${currentStatus} -> ${targetStatus}`,
       "VALIDATION_ERROR",
     );
   }
 
-  const order = await prisma.order.findUnique({ where: { id: orderId } });
-  if (!order) {
-    throw new AppError(404, "Order not found", "NOT_FOUND");
+  if (!canRoleTransition(user.role, currentStatus, targetStatus)) {
+    throw new AppError(
+      403,
+      `${user.role} cannot transition an order from ${currentStatus} to ${targetStatus}`,
+      "FORBIDDEN",
+    );
   }
-  if (!order.paid) {
+
+  if (targetStatus === "ACCEPTED" && !order.paid) {
     throw new AppError(409, "Order must be paid before it can be accepted", "CONFLICT");
   }
 
-  const updatedOrder = (order.status === "ACCEPTED") ? order : await prisma.order.update({
-          where: { id: orderId },
-          data: { status: "ACCEPTED" },
-        });
+  const transition = await prisma.order.updateMany({
+    where: { id: orderId, status: order.status },
+    data: { status: targetStatus },
+  });
+
+  if (transition.count !== 1) {
+    throw new AppError(
+      409,
+      "Order status changed concurrently; retry the transition",
+      "CONFLICT",
+    );
+  }
+
+  const updatedOrder = await prisma.order.findUniqueOrThrow({
+    where: { id: orderId },
+  });
+
+  if (process.env.REDIS_URL) {
+    const redis = await getRedisClient();
+    await redis.publish(
+      `orders:${orderId}:tracking`,
+      JSON.stringify({ status: targetStatus }),
+    );
+  }
 
   res.status(200).json({
     success: true,

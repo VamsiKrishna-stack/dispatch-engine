@@ -25,6 +25,7 @@ enum OrderStatus {
   READY
   PICKED_UP
   DELIVERED
+  CANCELED
 }
 
 model Offer {
