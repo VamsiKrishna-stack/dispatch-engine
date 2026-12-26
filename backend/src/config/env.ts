@@ -21,3 +21,8 @@ export function getJwtExpiresIn(): string {
 export function getAdminRegistrationKey(): string | undefined {
   return process.env.ADMIN_REGISTRATION_KEY;
 }
+
+export function isEvalEnabled(): boolean {
+  const value = process.env.EVAL_ENABLED?.trim().toLowerCase();
+  return value === 'true' || value === '1' || value === 'yes';
+}

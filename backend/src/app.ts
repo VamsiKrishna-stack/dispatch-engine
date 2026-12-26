@@ -1,9 +1,10 @@
-import express from 'express';
+import express, {type Request, type Response} from 'express';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { authRouter } from './routers/auth/auth.router.js';
 import { orderRouter } from './routers/orders/orders.router.js';
 import { paymentWebhook } from './controllers/payments/payment-webhook.controller.js';
 import { riderRouter } from './routers/riders/riders.routers.js';
+import { evalRouter } from './routers/eval/eval.router.js';
 
 export const app = express();
 
@@ -16,7 +17,7 @@ app.post(
 app.use(express.json());
 
 // health
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ success: true, message: 'Server is running' });
 });
 
@@ -28,6 +29,9 @@ app.use('/api/orders', orderRouter);
 
 // riders endpoint
 app.use('/api/riders', riderRouter);
+
+// evaluation endpoint
+app.use('/api/eval', evalRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

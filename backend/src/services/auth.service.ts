@@ -64,6 +64,25 @@ async function signToken(user: AuthUser): Promise<string> {
     .sign(getJwtSecret());
 }
 
+export async function createEvalActor(role: 'rider' | 'restaurant' | 'customer', index: number): Promise<{ id: string; token: string }> {
+  const id = randomUUID();
+  const name = `Eval ${role} ${index + 1}`;
+  const email = `eval-${role}-${id}@dispatch.test`;
+  const record: UserRecord = {
+    id,
+    role,
+    name,
+    email,
+    passwordHash: `scrypt:${randomBytes(16).toString('hex')}:${randomBytes(32).toString('hex')}`,
+    createdAt: new Date().toISOString(),
+  };
+
+  usersByEmail.set(email, record);
+
+  const user = toAuthUser(record);
+  return { id, token: await signToken(user) };
+}
+
 export async function verifyToken(token: string): Promise<AuthUser> {
   const { payload } = await jwtVerify(token, getJwtSecret(), {
     issuer: ISSUER,
