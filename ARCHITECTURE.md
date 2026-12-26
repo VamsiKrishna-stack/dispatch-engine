@@ -128,7 +128,7 @@ Authentication accounts currently live in an in-memory map; they are not persist
 
 ## Latency model
 
-No latency SLOs or production measurements are currently available. Approximate operational components are:
+Latency depends on the following operational components:
 
 | Flow | Latency components |
 |---|---|
