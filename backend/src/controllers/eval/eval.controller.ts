@@ -58,6 +58,7 @@ export async function createEvalActors(
     await Promise.all(
       riderActors.map(async (rider, index) => {
         const location = riderLocation(index, near);
+        const lastPingAt = new Date().toISOString();
         await redis
           .multi()
           .geoAdd('riders:locations', {
@@ -65,7 +66,8 @@ export async function createEvalActors(
             latitude: location.lat,
             member: rider.id,
           })
-          .set(`rider:online:${rider.id}`, '1', { EX: 3600 })
+          .set(`rider:online:${rider.id}`, '1', { EX: 60 })
+          .set(`rider:last_ping:${rider.id}`, lastPingAt, { EX: 604800 })
           .exec();
       }),
     );

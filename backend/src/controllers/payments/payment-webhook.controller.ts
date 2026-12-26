@@ -1,10 +1,9 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../middleware/error.middleware.js';
+import { verifyPaymentSignature } from '../../lib/payment-signature.js';
 
-const SIGNATURE_TOLERANCE_SECONDS = 5 * 60;
 const ORDER_ID_PATTERN =
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -59,29 +58,15 @@ export async function paymentWebhook(req: Request, res: Response): Promise<void>
     );
   }
 
-  const signatureHeader = req.get('X-Signature');
-  const signatureMatch = signatureHeader?.match(/^t=(\d+),v1=([a-f\d]{64})$/i);
-  const signedTimestamp = signatureMatch?.[1];
-  const signatureHex = signatureMatch?.[2];
-  if (!signedTimestamp || !signatureHex) {
-    throw new AppError(401, 'Invalid webhook signature', 'UNAUTHORIZED');
-  }
-
-  const timestamp = Number(signedTimestamp);
-  const currentTimestamp = Math.floor(Date.now() / 1000);
-  if (
-    !Number.isSafeInteger(timestamp) ||
-    Math.abs(currentTimestamp - timestamp) > SIGNATURE_TOLERANCE_SECONDS
-  ) {
+  const signatureResult = verifyPaymentSignature(
+    req.body,
+    req.get('X-Signature'),
+    secret,
+  );
+  if (signatureResult === 'expired') {
     throw new AppError(401, 'Webhook signature has expired', 'UNAUTHORIZED');
   }
-
-  const expectedSignature = createHmac('sha256', secret)
-    .update(`${signedTimestamp}.`)
-    .update(req.body)
-    .digest();
-  const receivedSignature = Buffer.from(signatureHex, 'hex');
-  if (!timingSafeEqual(expectedSignature, receivedSignature)) {
+  if (signatureResult !== 'valid') {
     throw new AppError(401, 'Invalid webhook signature', 'UNAUTHORIZED');
   }
 
@@ -98,13 +83,39 @@ export async function paymentWebhook(req: Request, res: Response): Promise<void>
 
   try {
     await prisma.$transaction(async (transaction) => {
-      const order = await transaction.order.updateMany({
+      const existingOrder = await transaction.order.findUnique({
         where: { id: event.data.order_id },
+        select: { id: true, status: true, payload: true },
+      });
+      if (!existingOrder) {
+        throw new AppError(404, 'Order not found', 'NOT_FOUND');
+      }
+      if (existingOrder.status === 'CANCELED') {
+        throw new AppError(409, 'Canceled orders cannot be paid', 'CONFLICT');
+      }
+
+      const payload =
+        typeof existingOrder.payload === 'object' &&
+        existingOrder.payload !== null &&
+        !Array.isArray(existingOrder.payload)
+          ? existingOrder.payload
+          : undefined;
+      const expectedAmount = payload?.total ?? payload?.amount;
+      if (
+        typeof expectedAmount !== 'number' ||
+        !Number.isFinite(expectedAmount) ||
+        expectedAmount !== event.data.amount
+      ) {
+        throw new AppError(409, 'Payment amount does not match order total', 'CONFLICT');
+      }
+
+      const order = await transaction.order.updateMany({
+        where: { id: event.data.order_id, status: { not: 'CANCELED' } },
         data: { paid: true },
       });
 
       if (order.count === 0) {
-        throw new AppError(404, 'Order not found', 'NOT_FOUND');
+        throw new AppError(409, 'Canceled orders cannot be paid', 'CONFLICT');
       }
 
       await transaction.paymentWebhookEvent.create({

@@ -9,6 +9,7 @@ import {
   isLegalStatusTransition,
   type OrderStatus,
 } from "../../services/order-status.service.js";
+import { dispatchOrder } from "../../services/dispatch.service.js";
 
 export async function createOrder(req: Request<unknown, unknown, Prisma.InputJsonValue>, res: Response){
   const idempotencyKey = req.get("Idempotency-Key")?.trim();
@@ -118,6 +119,17 @@ export async function getOrder(req: Request, res: Response): Promise<void> {
 export async function trackOrder(req: Request, res: Response): Promise<void> {
   const { order } = await getAuthorizedOrder(req);
   const redis = await getRedisClient();
+  const initialEvent: Record<string, unknown> = { status: order.status };
+
+  if (order.riderId) {
+    const position = await redis.geoPos('riders:locations', order.riderId);
+    const riderPosition = position[0];
+    if (riderPosition) {
+      initialEvent.lat = riderPosition.latitude;
+      initialEvent.lng = riderPosition.longitude;
+    }
+  }
+
   const subscriber = redis.duplicate();
   subscriber.on('error', (error) => {
     console.error('Order tracking Redis subscriber error', error);
@@ -138,6 +150,7 @@ export async function trackOrder(req: Request, res: Response): Promise<void> {
     'X-Accel-Buffering': 'no',
   });
   res.flushHeaders();
+  res.write(`data: ${JSON.stringify(initialEvent)}\n\n`);
   res.write(': connected\n\n');
 
   const heartbeat = setInterval(() => {
@@ -226,6 +239,14 @@ export async function getOrderStatus(req: Request, res: Response): Promise<void>
       `orders:${orderId}:tracking`,
       JSON.stringify({ status: targetStatus }),
     );
+  }
+
+  if (targetStatus === "READY") {
+    try {
+      await dispatchOrder(orderId);
+    } catch (error) {
+      console.error(`Could not dispatch order ${orderId}`, error);
+    }
   }
 
   res.status(200).json({

@@ -2,6 +2,7 @@ import { type Request, type Response } from "express";
 import { prisma } from '../../lib/prisma.js';
 import { getRedisClient } from '../../lib/redis.js';
 import { AppError } from '../../middleware/error.middleware.js';
+import { isRiderOnline, pruneStaleRiderLocations } from '../../lib/rider-location.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const ACTIVE_ORDER_STATUSES = ['ACCEPTED', 'READY', 'PICKED_UP'] as const;
@@ -135,10 +136,13 @@ export async function updateRiderLocation(req: Request, res: Response): Promise<
   }
 
   const redis = await getRedisClient();
+  await pruneStaleRiderLocations(redis);
+  const lastPingAt = new Date().toISOString();
   await redis
     .multi()
     .geoAdd(REDIS_LOCATIONS_KEY, { longitude: lng, latitude: lat, member: riderId })
     .set(`rider:online:${riderId}`, '1', { EX: RIDER_ONLINE_TTL_SECONDS })
+    .set(`rider:last_ping:${riderId}`, lastPingAt, { EX: 604800 })
     .exec();
 
   const activeOrders = await prisma.order.findMany({
@@ -160,19 +164,28 @@ export async function updateRiderLocation(req: Request, res: Response): Promise<
       );
     }
 
+    const etaMinutes = estimateEtaMinutes({ lat, lng }, destination, order.status);
     return {
       channel: `orders:${order.id}:tracking`,
+      etaKey: `rider:eta:${order.id}`,
       event: {
         lat,
         lng,
-        eta_minutes: estimateEtaMinutes({ lat, lng }, destination, order.status),
+        eta_minutes: etaMinutes,
         status: order.status,
       },
+      eta: { eta_minutes: etaMinutes, calculated_at: lastPingAt },
     };
   });
 
   await Promise.all(
-    updates.map(({ channel, event }) => redis.publish(channel, JSON.stringify(event))),
+    updates.map(({ channel, event, etaKey, eta }) =>
+      redis
+        .multi()
+        .set(etaKey, JSON.stringify(eta), { EX: 120 })
+        .publish(channel, JSON.stringify(event))
+        .exec(),
+    ),
   );
 
   res.status(200).json({ success: true });
@@ -191,7 +204,9 @@ export async function getOffersByRiderId(_req: Request, res: Response)
   }
   const records = await prisma.offer.findMany({
     where: {
-      riderId: riderId
+      riderId,
+      status: 'PENDING',
+      expiresAt: { gt: new Date() },
     },
     select: {
       orderId: true,
@@ -219,6 +234,23 @@ export async function acceptOffer(req: Request, res: Response): Promise<void> {
   }
 
   const now = new Date();
+  const redis = await getRedisClient();
+  if (!(await isRiderOnline(redis, riderId))) {
+    throw new AppError(
+      409,
+      'Rider is offline',
+      'CONFLICT',
+    );
+  }
+  await pruneStaleRiderLocations(redis);
+  if (!(await isRiderOnline(redis, riderId))) {
+    throw new AppError(
+      409,
+      'Rider is offline',
+      'CONFLICT',
+    );
+  }
+
   const result = await prisma.$transaction(async (transaction) => {
     const offer = await transaction.offer.findUnique({ where: { id: offerId } });
     if (!offer) {
