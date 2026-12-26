@@ -32,6 +32,7 @@ dispatch-engine/
 - Node.js 24+ and npm
 - PostgreSQL, with a database URL available to Prisma
 - Redis 7+ (GEO commands, transactions, TTLs, and Pub/Sub are used)
+- Grafana k6 (only needed to run the load simulator)
 - Optional: a Gemini API key for support-question intent classification
 
 The repository does not currently include a Dockerfile or Compose file. If running the backend in Docker, put the backend and Redis on the same Docker network and set `REDIS_URL` to the Redis service/container hostname. When running the backend on the host, use a host-reachable Redis URL such as `redis://localhost:6379`. The checked-in `.env.example` uses the Docker-network hostname `redis`.
@@ -73,6 +74,33 @@ npm exec tsx -- src/server.ts
 ```
 
 For an already-versioned deployment, use `npm run db:migrate:deploy` instead of `db:migrate`. The API listens on `http://localhost:3000` by default. Startup also launches rider-location cleanup and dispatch background workers. Redis-dependent workers need `REDIS_URL`.
+
+### k6 load simulator
+
+The script at `backend/load-tests/k6/dispatch-simulator.js` seeds 100 evaluation riders, one restaurant, and 200 customers. It drives exactly 200 order flows (create, mock pay, accept, mark READY) while 100 rider VUs continuously update their locations and poll/accept dispatch offers. The simulator creates persistent database orders and rider records; use a disposable test database and Redis instance.
+
+Before running, start the API with `EVAL_ENABLED=true`, `MOCK_PAYMENTS_ENABLED=true`, and working PostgreSQL/Redis configuration. Install [Grafana k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) on the machine that can reach the API, then run from `backend/`:
+
+```bash
+BASE_URL=http://localhost:3000 npm run load:k6
+```
+
+By default, the 100 rider VUs move for five minutes. Configure the target and test behavior with:
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `BASE_URL` | `http://localhost:3000` | API origin |
+| `K6_DURATION` | `5m` | Rider movement scenario duration |
+| `ORDER_SETUP_TIMEOUT` | `10m` | Maximum order creation scenario duration |
+| `K6_SETUP_TIMEOUT` | `5m` | Maximum setup/actor seeding time |
+| `NEAR_LAT`, `NEAR_LNG` | San Francisco coordinates | Rider/order simulation center |
+| `RIDER_CAPACITY` | `2` | Capacity assigned to test riders |
+| `ORDER_FLOW_P95_MS` | `5000` | Order create/pay/accept/ready p95 guardrail |
+| `RIDER_PING_P95_MS` | `1000` | Location ping p95 guardrail |
+| `RIDER_OFFERS_P95_MS` | `1000` | Offer poll p95 guardrail |
+| `RIDER_ACCEPT_P95_MS` | `1500` | Offer acceptance p95 guardrail |
+
+k6 prints measured `http_req_duration` and custom flow/ping/offer/accept latency distributions (median/p50, p90, p95), request failure rate, and threshold results. The thresholds are initial load-test guardrails, not production SLOs. No load run has been executed against a live backend yet; see [latency notes](./ARCHITECTURE.md#latency-model).
 
 ## API endpoints
 

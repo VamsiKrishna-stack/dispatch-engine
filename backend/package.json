@@ -2,6 +2,7 @@
   "type": "module",
   "scripts": {
     "test": "tsx --test src/**/*.test.ts",
+    "load:k6": "k6 run load-tests/k6/dispatch-simulator.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",

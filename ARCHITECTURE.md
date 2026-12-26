@@ -139,3 +139,9 @@ No latency SLOs or production measurements are currently available. Approximate 
 | Support ask | PostgreSQL order/offer queries + Redis telemetry reads + optional Gemini intent call (4-second timeout) |
 
 Rider online keys expire after 60 seconds; actual location freshness depends on ping frequency. Measure p50/p95/p99 API duration and dependency spans under representative load before setting latency targets.
+
+### k6 measurements
+
+`backend/load-tests/k6/dispatch-simulator.js` records standard `http_req_duration` plus custom `order_flow_duration`, `rider_ping_duration`, `rider_offers_duration`, and `rider_accept_duration` trends. The run summary reports median/p50, p90, and p95 statistics and checks request failure rate. The default initial guardrails are p95 below 5 seconds for a complete create/pay/accept/ready flow, below 1 second for location pings and offer polling, and below 1.5 seconds for offer acceptance. These are configurable (`ORDER_FLOW_P95_MS`, `RIDER_PING_P95_MS`, `RIDER_OFFERS_P95_MS`, `RIDER_ACCEPT_P95_MS`) and are load-test thresholds, not measured latencies or promised SLOs.
+
+The test seeds 100 riders and drives 100 moving rider VUs alongside 20 order VUs creating 10 orders each (200 total). It exercises order creation, mock payments, status transitions, location updates, and offer polling/acceptance. The scenario has not yet been run against a live configured backend, so this repository does not include actual measured latency results.
